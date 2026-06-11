@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mind → Motion</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0b0f1a; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #2a3550; border-radius: 8px; }
+  @keyframes floatIn { from { opacity:0; transform: translateY(8px);} to {opacity:1; transform:none;} }
+  @keyframes popIn { from { opacity:0; transform: scale(.96);} to {opacity:1; transform:none;} }
+  .fadein { animation: floatIn .3s ease both; }
+  .popin { animation: popIn .18s ease both; }
+  .wave { background: linear-gradient(120deg,#3b82f6,#8b5cf6,#06b6d4); -webkit-background-clip:text; background-clip:text; color:transparent; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div style="max-width:560px;margin:64px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#cbd5e1;text-align:center;line-height:1.5">
+    <div style="font-size:32px">🌊</div>
+    <h2 style="color:#fff;margin:12px 0">Загрузка Mind → Motion…</h2>
+    <p>Если экран остаётся тёмным — приложению нужен доступ к интернету и обычный браузер (Chrome, Safari, Firefox).</p>
+    <p style="color:#94a3b8;font-size:14px">Открой файл напрямую в браузере — не во встроенном просмотрщике мессенджера и не в превью «Файлов» на телефоне.</p>
+  </div>
+</div>
+<script type="text/babel">
+const { useState, useMemo, useEffect } = React;
+
+/* ============================================================
+   Mind → Motion — кликабельный прототип (имитация AI на правилах)
+   Полное покрытие Screen Specifications + Database Schema +
+   Backend Architecture (BAR-001…005). Имитация AI на правилах.
+   Сущности: Сфера → Глобальная цель → Проект → Задача → Шаг + Мысль
+   ============================================================ */
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const now = () => Date.now();
+const DAY = 864e5;
+const isActive = (s) => s.status === "CREATED" || s.status === "SCHEDULED";
+
+/* ---------- Предустановленные сферы (ADR-011) ---------- */
+const DEFAULT_SPHERES = [
+  { name: "Здоровье",  emoji: "🫀", color: "#ef4444" },
+  { name: "Финансы",   emoji: "💰", color: "#22c55e" },
+  { name: "Работа",    emoji: "💼", color: "#3b82f6" },
+  { name: "Семья",     emoji: "🏡", color: "#f59e0b" },
+  { name: "Развитие",  emoji: "🚀", color: "#8b5cf6" },
+  { name: "Окружение", emoji: "🌍", color: "#14b8a6" },
+  { name: "Эмоции",    emoji: "🧘", color: "#ec4899" },
+];
+
+/* ---------- Правила для имитации AI ---------- */
+const SPHERE_HINTS = {
+  "Здоровье":  ["врач","нога","плечо","спин","трениров","лфк","зал","бег","сон","зуб","анализ","обследован","процедур","мазь","витамин","диет","вес","кг","похуд","здоров"],
+  "Финансы":   ["оплат","счёт","счет","деньг","доход","бюджет","налог","инвест","накоп","кредит","зарплат","финанс","таблиц","расход","интернет"],
+  "Работа":    ["работ","клиент","встреч","созвон","отчёт","отчет","презентац","дедлайн","коллег","резюме"],
+  "Семья":     ["мам","пап","жен","муж","дет","сын","дочь","подарок","семь","родител","бабушк","свидан"],
+  "Развитие":  ["курс","видео","книг","изуч","освоить","научит","ai","ии","cursor","англ","язык","навык","разобрат","туториал","лекци","mcp","агент"],
+  "Окружение": ["друз","перепис","написать дру","встрет","сообществ","нетворк","знаком"],
+  "Эмоции":    ["отдох","расслаб","медитац","выгоран","тревог","эмоци","благодарн","настроен","перезагруз"],
+};
+const PROJECT_VERBS = ["восстанов","освоить","научит","запуст","создать","построить","разработ","улучш","сброс","набрать","выучить","перейти","организ","подготов","сделать ремонт","разобрат","починить"];
+const STEP_VERBS    = ["купить","оплат","позвон","записат","вынес","взять","поменять","заказать","отправ","написать","скачать","посмотреть","сходить","забрать","проверить","найти"];
+const MAINT_VERBS   = ["купить","оплат","вынес","поменять","взять","заказать","забрать"];
+const norm = (s) => s.toLowerCase().replace(/ё/g, "е");
+
+function guessSphere(text) {
+  const t = norm(text);
+  let best = null, bestScore = 0;
+  for (const [sphere, words] of Object.entries(SPHERE_HINTS)) {
+    let score = 0;
+    for (const w of words) if (t.includes(norm(w))) score += w.length > 4 ? 2 : 1;
+    if (score > bestScore) { bestScore = score; best = sphere; }
+  }
+  return bestScore > 0 ? best : null;
+}
+function analyzeThought(text, projects) {
+  const t = norm(text);
+  const sphere = guessSphere(text);
+  const words = t.split(/[^a-zа-я0-9]+/).filter((w) => w.length > 3);
+  let matchedProject = null, matchScore = 0;
+  for (const p of projects.filter((p) => p.status === "ACTIVE")) {
+    const pn = norm(p.name); let s = 0;
+    for (const w of words) if (pn.includes(w)) s++;
+    if (s > matchScore) { matchScore = s; matchedProject = p; }
+  }
+  const looksProject = PROJECT_VERBS.some((v) => t.includes(v)) || text.length > 60;
+  const looksStep    = STEP_VERBS.some((v) => t.includes(v));
+  const looksMaint   = MAINT_VERBS.some((v) => t.includes(v)) && !looksProject;
+  let probs;
+  if (matchedProject) probs = { LINK_STEP_TO_PROJECT: 80, CREATE_PROJECT: 8, CREATE_STEP: 12 };
+  else if (looksMaint) probs = { CREATE_STEP: 78, CREATE_PROJECT: 12, CREATE_TASK: 10 };
+  else if (looksProject && !looksStep) probs = { CREATE_PROJECT: 82, CREATE_TASK: 10, CREATE_STEP: 8 };
+  else if (looksStep) probs = { CREATE_STEP: 70, CREATE_PROJECT: 18, CREATE_TASK: 12 };
+  else if (sphere) probs = { CREATE_PROJECT: 60, CREATE_STEP: 25, CREATE_TASK: 15 };
+  else probs = { CREATE_STEP: 55, CREATE_PROJECT: 30, CREATE_TASK: 15 };
+  const type = Object.entries(probs).sort((a, b) => b[1] - a[1])[0][0];
+  const firstStep = (() => {
+    if (t.includes("восстанов")) return "Записаться к специалисту";
+    if (t.includes("освоить") || t.includes("ии") || t.includes("ai") || t.includes("cursor")) return "Посмотреть вводный урок";
+    if (t.includes("ремонт") || t.includes("машин") || t.includes("починить")) return "Записаться на диагностику";
+    if (t.includes("доход") || t.includes("финанс")) return "Составить таблицу доходов и расходов";
+    return "Определить первый шаг";
+  })();
+  return { sphere, matchedProject, type, probs, firstStep, isMaintenance: looksMaint };
+}
+
+/* ---------- Разрывы (Database Schema: gaps) ---------- */
+const GAP_LABEL = {
+  PROJECT_WITHOUT_STEP: "Нет следующего шага",
+  TASK_WITHOUT_STEP: "Задача без шагов",
+  PROJECT_INACTIVE: "Долгая пауза",
+  PROJECT_WITHOUT_GOAL: "Нет глобальной цели",
+  STEP_WITHOUT_PARENT: "Самостоятельный шаг не подтверждён",
+  THOUGHT_UNPARSED: "Мысль не разобрана",
+};
+const INACTIVE_DAYS = 14;
+
+function computeGaps(state) {
+  const gaps = [];
+  const { projects, tasks, steps, ignoredGaps = [] } = state;
+  const ign = new Set(ignoredGaps);
+
+  projects.filter((p) => p.status === "ACTIVE" && !p.archived).forEach((p) => {
+    const activeSteps = steps.filter((s) => s.projectId === p.id && isActive(s));
+    const taskActive = tasks.filter((t) => t.projectId === p.id).some((t) => steps.some((s) => s.taskId === t.id && isActive(s)));
+    if (activeSteps.length === 0 && !taskActive)
+      gaps.push({ id: "g-p-" + p.id, kind: "critical", gap_type: "PROJECT_WITHOUT_STEP", sphereId: p.sphereId, entity: { type: "project", id: p.id }, title: `Проект «${p.name}» остался без активных шагов`, tab: "move" });
+    if (p.lastMove && now() - p.lastMove > INACTIVE_DAYS * DAY && (activeSteps.length || taskActive))
+      gaps.push({ id: "g-pa-" + p.id, kind: "critical", gap_type: "PROJECT_INACTIVE", sphereId: p.sphereId, entity: { type: "project", id: p.id }, title: `Проект «${p.name}» давно без движения`, tab: "move" });
+    if (!p.globalGoalId)
+      gaps.push({ id: "g-pg-" + p.id, kind: "structural", gap_type: "PROJECT_WITHOUT_GOAL", sphereId: p.sphereId, entity: { type: "project", id: p.id }, title: `Проект «${p.name}» не связан с глобальной целью`, tab: "world" });
+  });
+  tasks.filter((t) => t.status === "ACTIVE").forEach((t) => {
+    if (!steps.some((s) => s.taskId === t.id && isActive(s)))
+      gaps.push({ id: "g-t-" + t.id, kind: "critical", gap_type: "TASK_WITHOUT_STEP", sphereId: t.sphereId, entity: { type: "task", id: t.id }, title: `Задача «${t.name}» не содержит активных шагов`, tab: "move" });
+  });
+  steps.filter((s) => !s.projectId && !s.taskId && !s.isIndependent && isActive(s)).forEach((s) => {
+    gaps.push({ id: "g-s-" + s.id, kind: "structural", gap_type: "STEP_WITHOUT_PARENT", sphereId: s.sphereId, entity: { type: "step", id: s.id }, title: `«${s.name}» не привязан к проекту`, tab: "move" });
+  });
+  return gaps.filter((g) => !ign.has(g.id));
+}
+
+/* ============================================================ Демо-данные */
+function seedState() {
+  const spheres = DEFAULT_SPHERES.map((s) => ({ id: uid(), ...s, isDefault: true }));
+  const sph = (n) => spheres.find((s) => s.name === n).id;
+  const gg1 = { id: uid(), sphereId: sph("Здоровье"), name: "Сильное и здоровое тело" };
+  const gg2 = { id: uid(), sphereId: sph("Развитие"), name: "Уверенно владею ИИ-инструментами" };
+  const globalGoals = [gg1, gg2];
+  const p1 = { id: uid(), sphereId: sph("Здоровье"), globalGoalId: gg1.id, name: "Восстановить ногу", description: "", status: "ACTIVE", lastMove: now() - 2 * DAY };
+  const p2 = { id: uid(), sphereId: sph("Развитие"), globalGoalId: gg2.id, name: "Освоить ИИ", description: "", status: "ACTIVE", lastMove: now() - 1 * DAY };
+  const p3 = { id: uid(), sphereId: sph("Финансы"),  globalGoalId: null,  name: "Навести порядок в финансах", description: "", status: "ACTIVE", lastMove: now() - 20 * DAY };
+  const pc1 = { id: uid(), sphereId: sph("Здоровье"), globalGoalId: gg1.id, name: "Пройти обследование", status: "COMPLETED", lastMove: now() - 40 * DAY };
+  const pc2 = { id: uid(), sphereId: sph("Развитие"), globalGoalId: gg2.id, name: "Настроить рабочее окружение", status: "COMPLETED", lastMove: now() - 30 * DAY };
+  const projects = [p1, p2, p3, pc1, pc2];
+  const t1 = { id: uid(), projectId: p1.id, sphereId: sph("Здоровье"), name: "Пройти 10 процедур", status: "ACTIVE" };
+  const tasks = [t1];
+  const steps = [
+    { id: uid(), taskId: t1.id, projectId: p1.id, sphereId: sph("Здоровье"), name: "Пройти процедуру №1", status: "DONE", position: 0 },
+    { id: uid(), taskId: t1.id, projectId: p1.id, sphereId: sph("Здоровье"), name: "Пройти процедуру №2", status: "SCHEDULED", due: "сегодня", position: 1 },
+    { id: uid(), taskId: null, projectId: p2.id, sphereId: sph("Развитие"), name: "Посмотреть урок Cursor", status: "CREATED", position: 0 },
+    { id: uid(), taskId: null, projectId: p2.id, sphereId: sph("Развитие"), name: "Настроить Cursor", status: "CREATED", position: 1 },
+    { id: uid(), taskId: null, projectId: p2.id, sphereId: sph("Развитие"), name: "Изучить MCP", status: "CREATED", position: 2 },
+    { id: uid(), taskId: null, projectId: null, sphereId: null, name: "Купить лампочку", status: "CREATED", isIndependent: true, position: 0 },
+    { id: uid(), taskId: null, projectId: null, sphereId: null, name: "Оплатить интернет", status: "CREATED", isIndependent: true, position: 1 },
+  ];
+  const mkThought = (content) => ({ id: uid(), content, status: "ANALYZED", createdAt: now(), analyzedAt: now(), suggestion: analyzeThought(content, projects) });
+  const thoughts = [ mkThought("Нужно записаться к врачу по ноге"), mkThought("Хочу увеличить доход в этом году") ];
+  return { spheres, globalGoals, projects, tasks, steps, thoughts, ignoredGaps: [] };
+}
+
+const STORAGE_KEY = "mindmotion_v3";
+function loadState() {
+  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  return seedState();
+}
+const COLLECTION = { project: "projects", task: "tasks", step: "steps", goal: "globalGoals", sphere: "spheres" };
+
+/* ============================================================ UI primitives */
+const Card = ({ children, className = "", style, onClick }) =>
+  <div onClick={onClick} style={style} className={"rounded-2xl bg-[#121a2e] border border-[#1e2942] p-4 " + (onClick ? "cursor-pointer hover:border-[#2c3a5c] " : "") + className}>{children}</div>;
+const Pill = ({ children, color = "#3b82f6" }) =>
+  <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: color + "22", color }}>{children}</span>;
+const Btn = ({ children, onClick, kind = "primary", className = "" }) => {
+  const styles = { primary: "bg-blue-600 hover:bg-blue-500 text-white", green: "bg-emerald-600 hover:bg-emerald-500 text-white",
+    ghost: "text-slate-300 border border-[#1e2942] hover:bg-[#1a2742]", danger: "bg-red-600/80 hover:bg-red-500 text-white",
+    amber: "bg-amber-600/80 hover:bg-amber-500 text-white", violet: "bg-violet-600 hover:bg-violet-500 text-white" };
+  return <button onClick={onClick} className={"text-sm rounded-xl px-3 py-1.5 " + styles[kind] + " " + className}>{children}</button>;
+};
+
+/* Универсальная модалка-форма */
+function FormModal({ title, fields, initial = {}, submitLabel = "Сохранить", onSubmit, onClose }) {
+  const [v, setV] = useState(() => { const o = { ...initial }; fields.forEach((f) => { if (o[f.key] === undefined) o[f.key] = f.default ?? ""; }); return o; });
+  const set = (k, val) => setV((s) => ({ ...s, [k]: val }));
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={onClose}>
+      <div className="w-full max-w-md bg-[#121a2e] border border-[#1e2942] rounded-2xl p-4 popin" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-base font-semibold mb-3">{title}</h3>
+        <div className="space-y-3">
+          {fields.map((f) => (
+            <div key={f.key}>
+              <label className="text-xs text-slate-500">{f.label}</label>
+              {f.type === "textarea"
+                ? <textarea value={v[f.key]} onChange={(e) => set(f.key, e.target.value)} rows={2} className="w-full bg-[#0b1120] border border-[#1e2942] rounded-lg px-2 py-1.5 text-sm outline-none focus:border-blue-500 mt-0.5" />
+                : f.type === "select"
+                ? <select value={v[f.key]} onChange={(e) => set(f.key, e.target.value)} className="w-full bg-[#0b1120] border border-[#1e2942] rounded-lg px-2 py-1.5 text-sm outline-none focus:border-blue-500 mt-0.5">
+                    {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                : f.type === "chips"
+                ? <div className="flex flex-wrap gap-1.5 mt-1">
+                    {f.options.map((o) => <button key={o.value} onClick={() => set(f.key, o.value)} className={"text-xs rounded-full px-2.5 py-1 border " + (v[f.key] === o.value ? "bg-blue-600 border-blue-600 text-white" : "border-[#1e2942] text-slate-300")}>{o.label}</button>)}
+                  </div>
+                : <input value={v[f.key]} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder || ""} className="w-full bg-[#0b1120] border border-[#1e2942] rounded-lg px-2 py-1.5 text-sm outline-none focus:border-blue-500 mt-0.5" />}
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2 mt-4">
+          <Btn kind="green" className="flex-1" onClick={() => { onSubmit(v); onClose(); }}>{submitLabel}</Btn>
+          <Btn kind="ghost" onClick={onClose}>Отмена</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const TABS = [
+  { key: "thoughts", label: "Мысли", icon: "🧠" },
+  { key: "parse",    label: "Разбор", icon: "✨" },
+  { key: "move",     label: "Движение", icon: "🏃" },
+  { key: "attn",     label: "Внимание", icon: "⚠️" },
+  { key: "world",    label: "Мир", icon: "🌐" },
+];
+function splitThoughts(text) {
+  return text.split(/(?<=[.!?\n])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length > 1);
+}
+
+/* ============================================================ App */
+function App() {
+  const [state, setState] = useState(loadState);
+  const [tab, setTab] = useState("thoughts");
+  const [route, setRoute] = useState(null);   // {type,id} детальный экран
+  const [modal, setModal] = useState(null);   // React-элемент модалки
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {} }, [state]);
+  const flash = (m) => { setToast(m); setTimeout(() => setToast(null), 2000); };
+
+  const gaps = useMemo(() => computeGaps(state), [state]);
+  const criticalGaps = gaps.filter((g) => g.kind === "critical");
+  const pendingThoughts = state.thoughts.filter((t) => t.status !== "CONVERTED" && t.status !== "REJECTED" && !t.archived);
+
+  /* ---------- lookups ---------- */
+  const sphereById = (id) => state.spheres.find((s) => s.id === id);
+  const goalById   = (id) => state.globalGoals.find((g) => g.id === id);
+  const projectById= (id) => state.projects.find((p) => p.id === id);
+  const taskById   = (id) => state.tasks.find((t) => t.id === id);
+  const stepById   = (id) => state.steps.find((s) => s.id === id);
+  const projectOfStep = (s) => s.projectId || taskById(s.taskId)?.projectId || null;
+  const activeStepsOfProject = (pid) => state.steps.filter((s) => isActive(s) && projectOfStep(s) === pid).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+
+  /* ---------- actions ---------- */
+  // Отправка = сохранить + фоновый AI-анализ (BAR-001). Пользователь остаётся на экране «Мысли».
+  const submitThoughts = (raw) => {
+    const parts = splitThoughts(raw); if (!parts.length) return;
+    setState((s) => {
+      const created = parts.map((c) => ({ id: uid(), content: c, status: "ANALYZED", createdAt: now(), analyzedAt: now(), suggestion: analyzeThought(c, s.projects) })).reverse();
+      return { ...s, thoughts: [...created, ...s.thoughts] };
+    });
+    flash(parts.length > 1 ? `Отправлено на разбор: ${parts.length}` : "Мысль отправлена на разбор");
+  };
+  const confirmThought = (thought, c) => {
+    let destLabel = "";
+    setState((s) => {
+      let { projects, tasks, steps } = s; projects = [...projects]; tasks = [...tasks]; steps = [...steps];
+      const sug = thought.suggestion;
+      const sphereId = c.sphereId || (sug.sphere ? s.spheres.find((x) => x.name === sug.sphere)?.id : null) || null;
+      const pos = (pid, tid) => steps.filter((x) => (pid && x.projectId === pid && !x.taskId) || (tid && x.taskId === tid)).length;
+      const st = c.due ? "SCHEDULED" : "CREATED";
+      if (c.type === "LINK_STEP_TO_PROJECT") {
+        const pid = c.targetProjectId || sug.matchedProject?.id;
+        const proj = projects.find((p) => p.id === pid);
+        if (proj) {
+          steps.push({ id: uid(), projectId: pid, taskId: null, sphereId: proj.sphereId, name: c.stepName || thought.content, status: st, due: c.due || undefined, position: pos(pid) });
+          projects = projects.map((p) => p.id === pid ? { ...p, lastMove: now() } : p);
+          destLabel = `Шаг добавлен в проект «${proj.name}» — см. Движение`;
+        }
+      } else if (c.type === "CREATE_PROJECT") {
+        const np = { id: uid(), sphereId, globalGoalId: c.goalId || null, name: c.projectName || thought.content, description: "", status: "ACTIVE", lastMove: now() };
+        projects.push(np);
+        steps.push({ id: uid(), projectId: np.id, taskId: null, sphereId, name: c.stepName || sug.firstStep, status: st, due: c.due || undefined, position: 0 });
+        destLabel = `Создан проект «${np.name}» — см. Движение`;
+      } else if (c.type === "CREATE_TASK") {
+        let pid = c.targetProjectId;
+        if (!pid) { const np = { id: uid(), sphereId, globalGoalId: c.goalId || null, name: c.projectName || thought.content, description: "", status: "ACTIVE", lastMove: now() }; projects.push(np); pid = np.id; }
+        const proj = projects.find((p) => p.id === pid);
+        const nt = { id: uid(), projectId: pid, sphereId: proj?.sphereId ?? sphereId, name: c.taskName || thought.content, status: "ACTIVE" };
+        tasks.push(nt);
+        steps.push({ id: uid(), taskId: nt.id, projectId: pid, sphereId: proj?.sphereId ?? sphereId, name: c.stepName || sug.firstStep, status: st, due: c.due || undefined, position: 0 });
+        projects = projects.map((p) => p.id === pid ? { ...p, lastMove: now() } : p);
+        destLabel = `Создана задача в проекте «${proj?.name}» — см. Движение`;
+      } else { // CREATE_STEP
+        const at = c.attach || "ind";
+        if (at.startsWith("p:")) { const pid = at.slice(2); const proj = projects.find((p) => p.id === pid);
+          steps.push({ id: uid(), projectId: pid, taskId: null, sphereId: proj?.sphereId ?? sphereId, name: c.stepName || thought.content, status: st, due: c.due || undefined, position: pos(pid) });
+          projects = projects.map((p) => p.id === pid ? { ...p, lastMove: now() } : p);
+          destLabel = `Шаг добавлен в проект «${proj?.name}» — см. Движение`;
+        } else if (at.startsWith("t:")) { const tid = at.slice(2); const tk = tasks.find((t) => t.id === tid);
+          steps.push({ id: uid(), projectId: tk?.projectId || null, taskId: tid, sphereId: tk?.sphereId ?? sphereId, name: c.stepName || thought.content, status: st, due: c.due || undefined, position: pos(null, tid) });
+          destLabel = `Шаг добавлен в задачу — см. Движение`;
+        } else {
+          steps.push({ id: uid(), projectId: null, taskId: null, sphereId, name: c.stepName || thought.content, status: st, due: c.due || undefined, isIndependent: true, position: 0 });
+          destLabel = `Добавлено в «Поддержание» (вкладка Движение)`;
+        }
+      }
+      const thoughts = s.thoughts.map((t) => t.id === thought.id ? { ...t, status: "CONVERTED", convertedAt: now() } : t);
+      return { ...s, projects, tasks, steps, thoughts };
+    });
+    flash(destLabel || "Готово");
+  };
+  const acceptSuggestion = (thought, choice) => {
+    confirmThought(thought, choice);
+    const remaining = state.thoughts.filter((t) => t.status === "ANALYZED" && !t.archived && t.id !== thought.id).length;
+    if (remaining === 0) setTab("move");
+  };
+  const rejectThought = (th) => {
+    setState((s) => ({ ...s, thoughts: s.thoughts.map((t) => t.id === th.id ? { ...t, status: "REJECTED", suggestionStatus: "REJECTED" } : t) }));
+    const remaining = state.thoughts.filter((t) => t.status === "ANALYZED" && !t.archived && t.id !== th.id).length;
+    if (remaining === 0) setTab("move");
+  };
+
+  const completeStep = (step) => setState((s) => {
+    const steps = s.steps.map((x) => x.id === step.id ? { ...x, status: "DONE", completedAt: now() } : x);
+    const pid = step.projectId || s.tasks.find((t) => t.id === step.taskId)?.projectId;
+    const projects = pid ? s.projects.map((p) => p.id === pid ? { ...p, lastMove: now() } : p) : s.projects;
+    return { ...s, steps, projects };
+  });
+  const skipStep = (id) => setState((s) => ({ ...s, steps: s.steps.map((x) => x.id === id ? { ...x, status: "SKIPPED" } : x) }));
+  const rescheduleStep = (id, due) => setState((s) => ({ ...s, steps: s.steps.map((x) => x.id === id ? { ...x, status: "SCHEDULED", due } : x) }));
+  const confirmIndependent = (id) => { setState((s) => ({ ...s, steps: s.steps.map((x) => x.id === id ? { ...x, isIndependent: true } : x) })); flash("Шаг подтверждён как самостоятельный"); };
+
+  const createStep = ({ name, projectId, taskId, independent, due }) => {
+    if (!name || !name.trim()) return;
+    setState((s) => {
+      const sphereId = taskId ? s.tasks.find((t) => t.id === taskId)?.sphereId : projectId ? s.projects.find((p) => p.id === projectId)?.sphereId : null;
+      const position = s.steps.filter((x) => (projectId && x.projectId === projectId) || (taskId && x.taskId === taskId)).length;
+      const resolvedProject = taskId ? s.tasks.find((t) => t.id === taskId)?.projectId : projectId || null;
+      const step = { id: uid(), name: name.trim(), projectId: resolvedProject || null, taskId: taskId || null, sphereId, status: due ? "SCHEDULED" : "CREATED", due: due || undefined, isIndependent: independent || false, position };
+      const projects = resolvedProject ? s.projects.map((p) => p.id === resolvedProject ? { ...p, lastMove: now() } : p) : s.projects;
+      return { ...s, steps: [...s.steps, step], projects };
+    });
+    flash("Шаг создан");
+  };
+  const createProject = ({ name, sphereId, goalId }) => { if (!name?.trim()) return;
+    setState((s) => ({ ...s, projects: [...s.projects, { id: uid(), name: name.trim(), sphereId: sphereId || null, globalGoalId: goalId || null, description: "", status: "ACTIVE", lastMove: now() }] })); flash("Проект создан"); };
+  const createGoal = (sphereId, name) => { if (!name?.trim()) return;
+    setState((s) => ({ ...s, globalGoals: [...s.globalGoals, { id: uid(), sphereId, name: name.trim() }] })); flash("Глобальная цель создана"); };
+  const createSphere = (name) => { if (!name?.trim()) return;
+    setState((s) => ({ ...s, spheres: [...s.spheres, { id: uid(), name: name.trim(), emoji: "✨", color: "#64748b", isDefault: false }] })); flash("Сфера создана"); };
+  const linkGoal = (projectId, goalId) => { setState((s) => ({ ...s, projects: s.projects.map((p) => p.id === projectId ? { ...p, globalGoalId: goalId, sphereId: s.globalGoals.find((g) => g.id === goalId)?.sphereId || p.sphereId } : p) })); flash("Проект связан с целью"); };
+  const completeProject = (id) => { setState((s) => ({ ...s, projects: s.projects.map((p) => p.id === id ? { ...p, status: "COMPLETED", completedAt: now() } : p) })); flash("Проект завершён"); setRoute(null); };
+  const completeTask = (id) => setState((s) => ({ ...s, tasks: s.tasks.map((t) => t.id === id ? { ...t, status: "COMPLETED" } : t) }));
+  const reopenStep = (id) => { setState((s) => ({ ...s, steps: s.steps.map((x) => x.id === id ? { ...x, status: "CREATED", completedAt: undefined } : x) })); flash("Шаг возвращён в работу"); };
+  const archiveProject = (id) => { setState((s) => ({ ...s, projects: s.projects.map((p) => p.id === id ? { ...p, status: "ARCHIVED", archivedAt: now() } : p) })); flash("Проект архивирован"); setRoute(null); };
+  const createGoalForProject = (project, name) => { if (!name?.trim()) return; setState((s) => { const g = { id: uid(), sphereId: project.sphereId, name: name.trim() }; return { ...s, globalGoals: [...s.globalGoals, g], projects: s.projects.map((p) => p.id === project.id ? { ...p, globalGoalId: g.id } : p) }; }); flash("Цель создана и связана"); };
+  const updateEntity = (type, id, patch) => { const col = COLLECTION[type]; setState((s) => ({ ...s, [col]: s[col].map((e) => e.id === id ? { ...e, ...patch } : e) })); flash("Сохранено"); };
+  const ignoreGap = (gapId) => setState((s) => ({ ...s, ignoredGaps: [...(s.ignoredGaps || []), gapId] }));
+  const resetDemo = () => { try { localStorage.removeItem(STORAGE_KEY); } catch (e) {} setState(seedState()); setRoute(null); flash("Демо сброшено"); };
+
+  /* ---------- модалки ---------- */
+  const openEntityEditor = (type, id) => {
+    const e = state[COLLECTION[type]].find((x) => x.id === id); if (!e) return;
+    const sphereOpts = state.spheres.map((s) => ({ value: s.id, label: s.name }));
+    const cfg = {
+      project: { title: "Редактировать проект", fields: [
+        { key: "name", label: "Название" }, { key: "description", label: "Описание", type: "textarea" },
+        { key: "sphereId", label: "Сфера", type: "select", options: sphereOpts },
+        { key: "globalGoalId", label: "Глобальная цель", type: "select", options: [{ value: "", label: "— нет —" }, ...state.globalGoals.filter((g) => g.sphereId === e.sphereId).map((g) => ({ value: g.id, label: g.name }))] } ] },
+      task: { title: "Редактировать задачу", fields: [
+        { key: "name", label: "Название" },
+        { key: "projectId", label: "Проект", type: "select", options: state.projects.map((p) => ({ value: p.id, label: p.name })) } ] },
+      step: { title: "Редактировать шаг", fields: [
+        { key: "name", label: "Название" }, { key: "description", label: "Описание", type: "textarea" },
+        { key: "due", label: "Срок", type: "chips", options: [{ value: "", label: "без срока" }, { value: "сегодня", label: "сегодня" }, { value: "завтра", label: "завтра" }, { value: "на неделе", label: "на неделе" }] } ] },
+      goal: { title: "Редактировать цель", fields: [
+        { key: "name", label: "Название" },
+        { key: "sphereId", label: "Сфера", type: "select", options: sphereOpts } ] },
+      sphere: { title: "Редактировать сферу", fields: [{ key: "name", label: "Название" }] },
+    }[type];
+    setModal(<FormModal title={cfg.title} fields={cfg.fields} initial={e} onSubmit={(v) => updateEntity(type, id, v)} onClose={() => setModal(null)} />);
+  };
+  const openCreateStep = (preset = {}) => {
+    const targetOpts = [{ value: "ind", label: "Самостоятельный (поддержание)" },
+      ...state.projects.filter((p) => p.status === "ACTIVE").map((p) => ({ value: "p:" + p.id, label: "Проект: " + p.name })),
+      ...state.tasks.filter((t) => t.status === "ACTIVE").map((t) => ({ value: "t:" + t.id, label: "Задача: " + t.name }))];
+    setModal(<FormModal title="Новый шаг" submitLabel="Создать"
+      fields={[{ key: "name", label: "Что нужно сделать?" },
+        { key: "target", label: "Привязать к", type: "select", options: targetOpts, default: preset.target || "ind" },
+        { key: "due", label: "Срок (необязательно)", type: "chips", options: [{ value: "", label: "без срока" }, { value: "сегодня", label: "сегодня" }, { value: "завтра", label: "завтра" }, { value: "на неделе", label: "на неделе" }], default: "" }]}
+      initial={{ name: preset.name || "" }}
+      onSubmit={(v) => { const t = v.target; createStep({ name: v.name, independent: t === "ind", projectId: t.startsWith("p:") ? t.slice(2) : null, taskId: t.startsWith("t:") ? t.slice(2) : null, due: v.due || null }); }}
+      onClose={() => setModal(null)} />);
+  };
+  const openReschedule = (step) => setModal(<FormModal title="Перенести шаг" submitLabel="Перенести"
+    fields={[{ key: "due", label: "На когда?", type: "chips", options: [{ value: "сегодня", label: "сегодня" }, { value: "завтра", label: "завтра" }, { value: "на неделе", label: "на неделе" }], default: "завтра" }]}
+    onSubmit={(v) => rescheduleStep(step.id, v.due)} onClose={() => setModal(null)} />);
+  const openCreateProject = (sphereId) => setModal(<FormModal title="Новый проект" submitLabel="Создать"
+    fields={[{ key: "name", label: "Название проекта" },
+      { key: "goalId", label: "Глобальная цель", type: "select", options: [{ value: "", label: "— связать позже —" }, ...state.globalGoals.filter((g) => g.sphereId === sphereId).map((g) => ({ value: g.id, label: g.name }))] }]}
+    onSubmit={(v) => createProject({ name: v.name, sphereId, goalId: v.goalId })} onClose={() => setModal(null)} />);
+  const openCreateGoal = (sphereId) => setModal(<FormModal title="Новая глобальная цель" submitLabel="Создать"
+    fields={[{ key: "name", label: "Желаемое состояние", placeholder: "например, Финансовая устойчивость" }]}
+    onSubmit={(v) => createGoal(sphereId, v.name)} onClose={() => setModal(null)} />);
+  const openCreateGoalForProject = (project) => setModal(<FormModal title="Новая глобальная цель" submitLabel="Создать и связать"
+    fields={[{ key: "name", label: "Желаемое состояние", placeholder: "например, Финансовая устойчивость" }]}
+    onSubmit={(v) => createGoalForProject(project, v.name)} onClose={() => setModal(null)} />);
+  const openCreateSphere = () => setModal(<FormModal title="Новая сфера жизни" submitLabel="Создать"
+    fields={[{ key: "name", label: "Название сферы", placeholder: "например, Творчество" }]}
+    onSubmit={(v) => createSphere(v.name)} onClose={() => setModal(null)} />);
+
+  const api = { state, gaps, sphereById, goalById, projectById, taskById, stepById, projectOfStep, activeStepsOfProject,
+    setRoute, setTab, flash, completeStep, skipStep, reopenStep, confirmIndependent, completeProject, completeTask, archiveProject, linkGoal, ignoreGap, createStep,
+    openEntityEditor, openCreateStep, openReschedule, openCreateProject, openCreateGoal, openCreateGoalForProject, openCreateSphere, createSphere, confirmThought, acceptSuggestion, rejectThought,
+    addNextStep: (pid, name) => createStep({ name, projectId: pid }) };
+
+  return (
+    <div className="min-h-screen text-slate-100 max-w-3xl mx-auto px-4 pb-28 pt-6">
+      <header className="flex items-center justify-between mb-6">
+        <div onClick={() => setRoute(null)} className="cursor-pointer">
+          <h1 className="text-2xl font-bold wave">🌊 Mind → Motion</h1>
+          <p className="text-xs text-slate-400">Мысль → Движение · кликабельный прототип</p>
+        </div>
+        <Btn kind="ghost" onClick={resetDemo}>Сброс демо</Btn>
+      </header>
+
+      {route ? <DetailRouter api={api} route={route} />
+        : <>
+          {tab === "thoughts" && <ThoughtsTab {...{ submitThoughts, pendingThoughts, setTab }} />}
+          {tab === "parse"    && <ParseTab {...{ state, api }} />}
+          {tab === "move"     && <MoveTab {...{ api }} />}
+          {tab === "attn"     && <AttnTab {...{ api }} />}
+          {tab === "world"    && <WorldTab {...{ api }} />}
+        </>}
+
+      <nav className="fixed bottom-0 left-0 right-0 bg-[#0d1424]/95 backdrop-blur border-t border-[#1e2942]">
+        <div className="max-w-3xl mx-auto grid grid-cols-5">
+          {TABS.map((t) => {
+            const badge = t.key === "parse" ? pendingThoughts.length : t.key === "attn" ? criticalGaps.length : 0;
+            const active = !route && tab === t.key;
+            return (
+              <button key={t.key} onClick={() => { setRoute(null); setTab(t.key); }}
+                className={"relative py-2.5 flex flex-col items-center gap-0.5 text-[11px] " + (active ? "text-blue-400" : "text-slate-400")}>
+                <span className="text-lg">{t.icon}</span>{t.label}
+                {badge > 0 && <span className="absolute top-1.5 right-1/2 translate-x-4 bg-red-500 text-white text-[10px] rounded-full px-1.5 min-w-[16px] text-center">{badge}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {modal}
+      {toast && <div className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-sm px-4 py-2 rounded-xl shadow-lg fadein z-40">{toast}</div>}
+    </div>
+  );
+}
+
+/* ============================================================ Мысли */
+function ThoughtsTab({ submitThoughts, pendingThoughts, setTab }) {
+  const [val, setVal] = useState("");
+  const submit = () => { submitThoughts(val); setVal(""); };
+  return (
+    <div className="fadein space-y-4">
+      <Card>
+        <label className="block text-sm text-slate-300 mb-2">Что сейчас у тебя в голове?</label>
+        <textarea value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(); }}
+          rows={2} placeholder="Можно несколько мыслей подряд — ИИ разделит их сам…"
+          className="w-full bg-[#0b1120] border border-[#1e2942] rounded-xl px-3 py-2 text-sm outline-none focus:border-blue-500 resize-none" />
+        <div className="flex justify-between items-center mt-2">
+          <span className="text-xs text-slate-500">⌘/Ctrl + Enter — отправить</span>
+          <Btn onClick={submit}>Отправить</Btn>
+        </div>
+      </Card>
+      <div className="flex items-center justify-between px-1">
+        <span className="text-sm text-slate-400">Ждут разбора: <b className="text-slate-200">{pendingThoughts.length}</b></span>
+        {pendingThoughts.length > 0 && <Btn kind="violet" onClick={() => setTab("parse")}>Разобрать ({pendingThoughts.length})</Btn>}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================ Разбор */
+const TYPE_LABEL = { CREATE_PROJECT: "Новый проект", CREATE_TASK: "Новая задача", CREATE_STEP: "Самостоятельный шаг", LINK_STEP_TO_PROJECT: "Добавить в проект" };
+const TYPE_SHORT = { CREATE_PROJECT: "проект", CREATE_TASK: "задача", CREATE_STEP: "шаг", LINK_STEP_TO_PROJECT: "в проект" };
+
+function ParseTab({ state, api }) {
+  const items = state.thoughts.filter((t) => t.status === "ANALYZED" && !t.archived);
+  if (!items.length) return <div className="fadein"><Card><p className="text-sm text-slate-400">Все мысли разобраны.</p></Card></div>;
+  return (
+    <div className="fadein space-y-3">
+      <p className="text-xs text-slate-500">ИИ предлагает структуру. Последнее слово — за тобой.</p>
+      {items.map((t) => <SuggestionCard key={t.id} thought={t} state={state} api={api} />)}
+    </div>
+  );
+}
+const Field = ({ label, children }) => <div><label className="text-xs text-slate-500">{label}</label><div className="mt-0.5">{children}</div></div>;
+const inputCls = "w-full bg-[#121a2e] border border-[#1e2942] rounded-lg px-2 py-1 outline-none focus:border-blue-500";
+const DueChips = ({ value, onChange }) => (
+  <div className="flex flex-wrap gap-1.5">
+    {[{ v: "", l: "без срока" }, { v: "сегодня", l: "сегодня" }, { v: "завтра", l: "завтра" }, { v: "на неделе", l: "на неделе" }].map((o) =>
+      <button key={o.v} onClick={() => onChange(o.v)} className={"text-xs rounded-full px-2.5 py-1 border " + (value === o.v ? "bg-blue-600 border-blue-600 text-white" : "border-[#1e2942] text-slate-300")}>{o.l}</button>)}
+  </div>
+);
+
+function SuggestionCard({ thought, state, api }) {
+  const sug = thought.suggestion;
+  const [edit, setEdit] = useState(false);
+  const [type, setType] = useState(sug.type);
+  const [projectName, setProjectName] = useState(thought.content.length < 40 ? thought.content : "");
+  const [taskName, setTaskName] = useState(thought.content.length < 40 ? thought.content : "");
+  const [stepName, setStepName] = useState(sug.type === "CREATE_STEP" ? thought.content : sug.firstStep);
+  const [sphereName, setSphereName] = useState(sug.sphere || "");
+  const sphereId = state.spheres.find((s) => s.name === sphereName)?.id || null;
+  const [goalId, setGoalId] = useState("");
+  const [targetProjectId, setTargetProjectId] = useState(sug.matchedProject?.id || "");
+  const [attach, setAttach] = useState(sug.matchedProject ? "p:" + sug.matchedProject.id : "ind");
+  const [due, setDue] = useState("");
+
+  const activeProjects = state.projects.filter((p) => p.status === "ACTIVE");
+  const activeTasks = state.tasks.filter((t) => t.status === "ACTIVE");
+  const goalsForSphere = state.globalGoals.filter((g) => g.sphereId === sphereId);
+
+  const accept = () => api.acceptSuggestion(thought, { type, projectName, taskName, stepName, sphereId, goalId, targetProjectId, attach, due });
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm font-medium">🧠 {thought.content}</p>
+        <Pill color="#8b5cf6">{TYPE_LABEL[type]}</Pill>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {Object.entries(sug.probs).sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+          <button key={k} onClick={() => setType(k)} className={"text-[11px] rounded px-1.5 py-0.5 border " + (type === k ? "border-violet-500 text-violet-300 bg-violet-500/10" : "border-[#1e2942] text-slate-400 bg-[#0b1120]")}>{TYPE_SHORT[k]} · {v}%</button>
+        ))}
+      </div>
+
+      <div className="bg-[#0b1120] border border-[#1e2942] rounded-xl p-3 space-y-2.5 text-sm">
+        {!edit ? <>
+          {type === "CREATE_PROJECT" && <p className="text-slate-300">Проект: <b>{projectName || thought.content}</b></p>}
+          {type === "CREATE_TASK" && <p className="text-slate-300">Задача: <b>{taskName || thought.content}</b>{targetProjectId && <> в «{activeProjects.find((p) => p.id === targetProjectId)?.name}»</>}</p>}
+          {type === "LINK_STEP_TO_PROJECT" && <p className="text-slate-300">Шаг в проект <b className="text-blue-400">«{activeProjects.find((p) => p.id === targetProjectId)?.name || sug.matchedProject?.name}»</b></p>}
+          {type === "CREATE_STEP" && <p className="text-slate-300">Шаг: <b>{stepName}</b> — {attach === "ind" ? "самостоятельный" : attach.startsWith("p:") ? "в проект «" + (activeProjects.find((p) => "p:" + p.id === attach)?.name) + "»" : "в задачу"}</p>}
+          {type !== "CREATE_STEP" && <p className="text-slate-300">{type === "LINK_STEP_TO_PROJECT" ? "Шаг" : "Первый шаг"}: <b>{stepName}</b></p>}
+          {sphereName && <p className="text-xs text-slate-500">Сфера: <span className="text-slate-300">{sphereName}</span></p>}
+          {due && <p className="text-xs text-slate-500">Срок: <span className="text-amber-300">{due}</span></p>}
+        </> : <>
+          {/* DEC-01: поля снизу вверх — Шаг → родитель → цель → сфера → срок */}
+          <Field label={type === "CREATE_PROJECT" || type === "CREATE_TASK" ? "Первый шаг" : "Шаг"}>
+            <input value={stepName} onChange={(e) => setStepName(e.target.value)} className={inputCls} /></Field>
+
+          {type === "CREATE_STEP" &&
+            <Field label="Привязать к">
+              <select value={attach} onChange={(e) => setAttach(e.target.value)} className={inputCls}>
+                <option value="ind">Самостоятельный (поддержание)</option>
+                {activeProjects.map((p) => <option key={p.id} value={"p:" + p.id}>Проект: {p.name}</option>)}
+                {activeTasks.map((t) => <option key={t.id} value={"t:" + t.id}>Задача: {t.name}</option>)}
+              </select></Field>}
+
+          {type === "LINK_STEP_TO_PROJECT" &&
+            <Field label="В какой проект">
+              <select value={targetProjectId} onChange={(e) => setTargetProjectId(e.target.value)} className={inputCls}>
+                <option value="">— выбрать проект —</option>{activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select></Field>}
+
+          {type === "CREATE_TASK" && <>
+            <Field label="Название задачи"><input value={taskName} onChange={(e) => setTaskName(e.target.value)} className={inputCls} /></Field>
+            <Field label="Проект (существующий или новый)">
+              <select value={targetProjectId} onChange={(e) => setTargetProjectId(e.target.value)} className={inputCls}>
+                <option value="">— создать новый проект —</option>{activeProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select></Field>
+            {!targetProjectId && <Field label="Название нового проекта"><input value={projectName} onChange={(e) => setProjectName(e.target.value)} className={inputCls} /></Field>}
+          </>}
+
+          {type === "CREATE_PROJECT" && <>
+            <Field label="Название проекта"><input value={projectName} onChange={(e) => setProjectName(e.target.value)} className={inputCls} /></Field>
+            <Field label="Глобальная цель (существующая или без неё)">
+              <select value={goalId} onChange={(e) => setGoalId(e.target.value)} className={inputCls}>
+                <option value="">— связать позже —</option>{goalsForSphere.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select></Field>
+          </>}
+
+          {(type === "CREATE_PROJECT" || (type === "CREATE_STEP" && attach === "ind")) &&
+            <Field label="Сфера">
+              <select value={sphereName} onChange={(e) => { setSphereName(e.target.value); setGoalId(""); }} className={inputCls}>
+                <option value="">— не задана —</option>{state.spheres.map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
+              </select></Field>}
+
+          <Field label="Срок"><DueChips value={due} onChange={setDue} /></Field>
+        </>}
+      </div>
+
+      <div className="flex gap-2">
+        {edit
+          ? <Btn kind="green" className="flex-1" onClick={() => setEdit(false)}>Готово</Btn>
+          : <>
+              <Btn kind="green" className="flex-1" onClick={accept}>Принять</Btn>
+              <Btn kind="ghost" onClick={() => setEdit(true)}>Изменить</Btn>
+              <Btn kind="ghost" onClick={() => api.rejectThought(thought)}>Отклонить</Btn>
+            </>}
+      </div>
+    </Card>
+  );
+}
+
+/* ============================================================ Движение */
+function MoveTab({ api }) {
+  const { state, sphereById, activeStepsOfProject } = api;
+  const [expanded, setExpanded] = useState({});
+  const [nextFor, setNextFor] = useState(null);
+  const [nextVal, setNextVal] = useState("");
+
+  const activeProjects = state.projects.filter((p) => p.status === "ACTIVE" && (activeStepsOfProject(p.id).length > 0 || nextFor === p.id));
+  const independent = state.steps.filter((s) => s.isIndependent && isActive(s)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const orphan = state.steps.filter((s) => !s.projectId && !s.taskId && !s.isIndependent && isActive(s));
+  const bySphere = {};
+  activeProjects.forEach((p) => { (bySphere[p.sphereId] = bySphere[p.sphereId] || []).push(p); });
+
+  const onComplete = (step, pid) => { api.completeStep(step); if (pid && activeStepsOfProject(pid).filter((s) => s.id !== step.id).length === 0) { setNextFor(pid); setNextVal(""); } };
+  const empty = !activeProjects.length && !independent.length && !orphan.length;
+  const critCount = api.gaps.filter((g) => g.kind === "critical").length;
+
+  return (
+    <div className="fadein space-y-5">
+      <div className="flex justify-end"><Btn kind="ghost" onClick={() => api.openCreateStep()}>＋ Шаг вручную</Btn></div>
+      {empty &&
+        <Card>
+          <p className="text-sm text-slate-400">Сейчас нет активных шагов.</p>
+          {critCount > 0 && <div className="mt-2"><Btn kind="ghost" onClick={() => api.setTab("attn")}>Что требует внимания ({critCount})</Btn></div>}
+        </Card>}
+
+      {Object.entries(bySphere).map(([sid, projects]) => {
+        const sp = sphereById(sid);
+        return (
+          <div key={sid} className="space-y-2">
+            <div className="flex items-center gap-2 px-1"><span>{sp?.emoji}</span><span className="text-sm font-semibold" style={{ color: sp?.color }}>{sp?.name || "Без сферы"}</span></div>
+            {projects.map((p) => {
+              const steps = activeStepsOfProject(p.id); const [rec, ...rest] = steps; const open = expanded[p.id];
+              return (
+                <Card key={p.id}>
+                  <div className="flex items-center justify-between mb-2">
+                    <button onClick={() => api.setRoute({ type: "project", id: p.id })} className="text-sm font-medium hover:text-blue-400">📁 {p.name}</button>
+                    <button onClick={() => api.openCreateStep({ target: "p:" + p.id })} className="text-xs text-slate-400 hover:text-slate-200 shrink-0">＋ шаг</button>
+                  </div>
+                  <StepRow step={rec} onComplete={() => onComplete(rec, p.id)} onReschedule={() => api.openReschedule(rec)} onOpen={() => api.setRoute({ type: "step", id: rec.id })} recommended />
+                  {rest.length > 0 && !open && <button onClick={() => setExpanded((e) => ({ ...e, [p.id]: true }))} className="text-xs text-blue-400 mt-2">Показать остальные шаги ({rest.length})</button>}
+                  {open && <div className="mt-1">{rest.map((s) => <StepRow key={s.id} step={s} onComplete={() => onComplete(s, p.id)} onReschedule={() => api.openReschedule(s)} onOpen={() => api.setRoute({ type: "step", id: s.id })} />)}
+                    <button onClick={() => setExpanded((e) => ({ ...e, [p.id]: false }))} className="text-xs text-slate-500 mt-1">Свернуть</button></div>}
+                  {nextFor === p.id &&
+                    <div className="mt-3 border-t border-[#1e2942] pt-3 fadein">
+                      <p className="text-sm text-slate-300 mb-2">✅ Шаг выполнен. Что дальше по проекту?</p>
+                      <input value={nextVal} onChange={(e) => setNextVal(e.target.value)} placeholder="Следующий шаг…" className="w-full bg-[#0b1120] border border-[#1e2942] rounded-lg px-2 py-1.5 text-sm outline-none focus:border-blue-500 mb-2" />
+                      <div className="flex gap-2">
+                        <Btn className="flex-1" onClick={() => { if (nextVal.trim()) api.addNextStep(p.id, nextVal.trim()); setNextFor(null); }}>Принять</Btn>
+                        <Btn kind="ghost" onClick={() => setNextFor(null)}>Позже</Btn>
+                      </div>
+                    </div>}
+                </Card>
+              );
+            })}
+          </div>
+        );
+      })}
+
+      {independent.length > 0 &&
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 px-1"><span>🔧</span><span className="text-sm font-semibold text-slate-300">Поддержание</span></div>
+          <Card className="space-y-1">{independent.map((s) => <StepRow key={s.id} step={s} onComplete={() => api.completeStep(s)} onReschedule={() => api.openReschedule(s)} onOpen={() => api.setRoute({ type: "step", id: s.id })} />)}</Card>
+        </div>}
+
+      {orphan.map((s) => (
+        <Card key={s.id} className="border-amber-500/30">
+          <p className="text-sm mb-1">{s.name}</p><p className="text-[11px] text-amber-400 mb-2">Шаг не привязан к проекту</p>
+          <Btn kind="amber" onClick={() => api.confirmIndependent(s.id)}>Оставить самостоятельным</Btn>
+        </Card>
+      ))}
+    </div>
+  );
+}
+function StepRow({ step, onComplete, onReschedule, onOpen, recommended }) {
+  if (!step) return null;
+  return (
+    <div className="flex items-center gap-3 py-1 group">
+      <button onClick={onComplete} className="w-5 h-5 rounded-md border-2 border-slate-500 hover:border-emerald-400 shrink-0" title="Выполнить" />
+      <div className="flex-1 min-w-0">
+        <button onClick={onOpen} className="text-sm text-left hover:text-blue-400 truncate block w-full">{step.name}</button>
+        {(step.due || recommended) && <div className="flex gap-2 mt-0.5">{recommended && <Pill color="#3b82f6">рекомендуемый</Pill>}{step.due && <Pill color="#f59e0b">{step.due}</Pill>}</div>}
+      </div>
+      <button onClick={onReschedule} className="text-xs text-slate-500 hover:text-slate-300 shrink-0" title="Перенести">📅</button>
+    </div>
+  );
+}
+
+/* ============================================================ Внимание */
+function AttnTab({ api }) {
+  const { gaps, sphereById } = api;
+  const [dismissed, setDismissed] = useState({});   // «Позже» — скрыть предложение в этой сессии
+  const crit = gaps.filter((g) => g.kind === "critical");
+  const bySphere = {};
+  crit.forEach((g) => { const k = g.sphereId || "_"; (bySphere[k] = bySphere[k] || []).push(g); });
+
+  const suggestFor = (g) => {
+    const name = g.entity?.type === "project" ? api.projectById(g.entity.id)?.name : g.entity?.type === "task" ? api.taskById(g.entity.id)?.name : "";
+    if (g.gap_type === "PROJECT_WITHOUT_STEP") return { text: "Записаться/определить следующий шаг", stepName: "Следующий шаг проекта «" + name + "»", projectId: g.entity.id, taskId: null };
+    if (g.gap_type === "TASK_WITHOUT_STEP")    return { text: "Добавить первый шаг задачи", stepName: "Первый шаг задачи «" + name + "»", projectId: null, taskId: g.entity.id };
+    if (g.gap_type === "PROJECT_INACTIVE")     return { text: "Создать небольшой следующий шаг", stepName: "Небольшой следующий шаг по «" + name + "»", projectId: g.entity.id, taskId: null };
+    return null;
+  };
+
+  return (
+    <div className="fadein space-y-5">
+      {crit.length === 0
+        ? <Card><p className="text-sm text-emerald-400">Движение продолжается. Сейчас всё в порядке.</p><p className="text-xs text-slate-500 mt-1">Критических разрывов не обнаружено.</p></Card>
+        : Object.entries(bySphere).map(([sid, list]) => {
+            const sp = sid !== "_" ? sphereById(sid) : null;
+            return (
+              <div key={sid} className="space-y-2">
+                <div className="flex items-center gap-2 px-1"><span>{sp?.emoji || "🧠"}</span><span className="text-sm font-semibold" style={{ color: sp?.color || "#94a3b8" }}>{sp?.name || "Мысли"}</span></div>
+                {list.map((g) => {
+                  const sug = suggestFor(g);
+                  const showSug = sug && !dismissed[g.id];
+                  return (
+                    <Card key={g.id} className="border-red-600/30 space-y-2.5">
+                      <div><p className="text-sm">⚠ {g.title}</p><span className="text-[11px] text-red-400">{GAP_LABEL[g.gap_type]}</span></div>
+
+                      {showSug &&
+                        <div className="bg-[#0b1120] border border-[#1e2942] rounded-lg p-2.5 space-y-2">
+                          <p className="text-sm text-slate-300">ИИ предлагает: <b>☐ {sug.stepName}</b></p>
+                          <div className="flex flex-wrap gap-2">
+                            <Btn kind="green" onClick={() => api.createStep({ name: sug.stepName, projectId: sug.projectId, taskId: sug.taskId })}>Принять</Btn>
+                            <Btn kind="ghost" onClick={() => api.openCreateStep({ target: sug.taskId ? "t:" + sug.taskId : "p:" + sug.projectId, name: sug.stepName })}>Изменить</Btn>
+                            <Btn kind="ghost" onClick={() => setDismissed((d) => ({ ...d, [g.id]: true }))}>Позже</Btn>
+                          </div>
+                        </div>}
+
+                      <div className="flex flex-wrap gap-2">
+                        {g.tab === "parse" && <Btn kind="green" onClick={() => api.setTab("parse")}>Разобрать</Btn>}
+                        <Btn kind="ghost" onClick={() => g.entity ? api.setRoute(g.entity) : api.setTab(g.tab)}>Открыть</Btn>
+                        <Btn kind="ghost" onClick={() => api.ignoreGap(g.id)}>Игнорировать</Btn>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            );
+          })}
+    </div>
+  );
+}
+
+/* ============================================================ Мир */
+function WorldTab({ api }) {
+  const { state } = api;
+  const active = (sid) => state.projects.filter((p) => p.sphereId === sid && p.status === "ACTIVE");
+  const done = (sid) => state.projects.filter((p) => p.sphereId === sid && p.status === "COMPLETED");
+  const goalsOf = (sid) => state.globalGoals.filter((g) => g.sphereId === sid);
+  return (
+    <div className="fadein space-y-3">
+      <div className="flex justify-between items-center">
+        <p className="text-xs text-slate-500">Карта твоего движения, а не список задач.</p>
+        <Btn kind="ghost" onClick={() => api.openCreateSphere()}>＋ Сфера</Btn>
+      </div>
+      {state.spheres.map((sp) => {
+        const projects = active(sp.id); const goals = goalsOf(sp.id); const completed = done(sp.id).length;
+        return (
+          <Card key={sp.id} style={{ borderColor: sp.color + "44" }} onClick={() => api.setRoute({ type: "sphere", id: sp.id })}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2"><span className="text-xl">{sp.emoji}</span><span className="font-semibold" style={{ color: sp.color }}>{sp.name}</span></div>
+              <span className="text-xs text-slate-500">Активных: {projects.length} · Завершённых: {completed}</span>
+            </div>
+            {goals.length > 0
+              ? <p className="text-xs text-slate-400 mt-1">🎯 {goals.map((g) => g.name).join(" · ")}</p>
+              : <div className="mt-1.5 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-[11px] text-slate-500">Глобальная цель не задана</span>
+                  <Btn kind="ghost" onClick={() => api.openCreateGoal(sp.id)}>Создать цель</Btn>
+                </div>}
+            <p className="text-[11px] text-slate-600 mt-2">Открыть сферу →</p>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ============================================================ Детальные экраны */
+function DetailRouter({ api, route }) {
+  if (route.type === "project") return <ProjectDetail api={api} id={route.id} />;
+  if (route.type === "task")    return <TaskDetail api={api} id={route.id} />;
+  if (route.type === "step")    return <StepDetail api={api} id={route.id} />;
+  if (route.type === "goal")    return <GoalDetail api={api} id={route.id} />;
+  if (route.type === "sphere")  return <SphereDetail api={api} id={route.id} />;
+  return null;
+}
+const Back = ({ api }) => <button onClick={() => api.setRoute(null)} className="text-sm text-slate-400 hover:text-slate-200 mb-3">← Назад</button>;
+const StatusPill = ({ status }) => <Pill color={status === "ACTIVE" || status === "CREATED" || status === "SCHEDULED" ? "#22c55e" : status === "COMPLETED" || status === "DONE" ? "#64748b" : status === "BLOCKED" ? "#ef4444" : "#f59e0b"}>{status}</Pill>;
+
+function ProjectDetail({ api, id }) {
+  const { state, sphereById, goalById } = api;
+  const p = api.projectById(id); if (!p) return <div className="fadein"><Back api={api} /><Card>Проект не найден.</Card></div>;
+  const sp = sphereById(p.sphereId); const goal = goalById(p.globalGoalId);
+  const tasks = state.tasks.filter((t) => t.projectId === p.id && t.status === "ACTIVE");
+  const directSteps = state.steps.filter((s) => s.projectId === p.id && !s.taskId);
+  const history = state.steps.filter((s) => api.projectOfStep(s) === p.id && (s.status === "DONE" || s.status === "SKIPPED"));
+  return (
+    <div className="fadein space-y-3">
+      <Back api={api} />
+      <Card>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold">📁 {p.name}</h2>
+            {p.description && <p className="text-sm text-slate-400 mt-1">{p.description}</p>}
+          </div>
+        </div>
+        <div className="text-xs text-slate-400 mt-2 space-y-0.5">
+          <p>Сфера: <span style={{ color: sp?.color }}>{sp?.emoji} {sp?.name || "—"}</span></p>
+          <p>Глобальная цель: {goal ? <button onClick={() => api.setRoute({ type: "goal", id: goal.id })} className="text-blue-400">{goal.name}</button> : <><span className="text-amber-400">не задана</span> · <button onClick={() => api.openCreateGoalForProject(p)} className="text-blue-400">создать</button></>}</p>
+        </div>
+        <div className="flex flex-wrap gap-2 mt-3">
+          <Btn kind="primary" onClick={() => api.openCreateStep({ target: "p:" + p.id })}>＋ Шаг</Btn>
+          <Btn kind="ghost" onClick={() => api.openEntityEditor("project", p.id)}>Редактировать</Btn>
+          {p.status === "ACTIVE" && <button onClick={() => api.completeProject(p.id)} className="text-sm rounded-xl px-3 py-1.5 text-slate-500 hover:text-slate-300 border border-[#1e2942]">Завершить</button>}
+          <button onClick={() => api.archiveProject(p.id)} className="text-sm rounded-xl px-3 py-1.5 text-slate-500 hover:text-red-400 border border-[#1e2942]">Архивировать</button>
+        </div>
+      </Card>
+
+      {tasks.length > 0 && <div className="space-y-2"><p className="text-sm font-semibold text-slate-300 px-1">Задачи</p>
+        {tasks.map((t) => { const cnt = state.steps.filter((s) => s.taskId === t.id && isActive(s)).length;
+          return <Card key={t.id} onClick={() => api.setRoute({ type: "task", id: t.id })} className="flex items-center justify-between"><span className="text-sm">🗂 {t.name}</span><span className="text-[11px] text-slate-500">{cnt} активных шагов</span></Card>; })}
+      </div>}
+
+      <div className="space-y-2"><p className="text-sm font-semibold text-slate-300 px-1">Активные шаги</p>
+        {directSteps.filter(isActive).length === 0 && <p className="text-xs text-slate-500 px-1">Прямых шагов нет.</p>}
+        <Card className="space-y-1">{directSteps.filter(isActive).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((s) => <StepRow key={s.id} step={s} onComplete={() => api.completeStep(s)} onReschedule={() => api.openReschedule(s)} onOpen={() => api.setRoute({ type: "step", id: s.id })} />)}</Card>
+      </div>
+
+      {history.length > 0 && <details><summary className="text-sm text-slate-400 cursor-pointer px-1">История движения ({history.length})</summary>
+        <div className="mt-2 space-y-1">{history.map((s) => <button key={s.id} onClick={() => api.setRoute({ type: "step", id: s.id })} className="block text-sm text-slate-500 line-through px-1 text-left hover:text-slate-300">{s.status === "DONE" ? "✔" : "✕"} {s.name}</button>)}</div></details>}
+    </div>
+  );
+}
+function TaskDetail({ api, id }) {
+  const { state } = api;
+  const t = api.taskById(id); if (!t) return <div className="fadein"><Back api={api} /><Card>Задача не найдена.</Card></div>;
+  const project = api.projectById(t.projectId);
+  const steps = state.steps.filter((s) => s.taskId === t.id);
+  return (
+    <div className="fadein space-y-3">
+      <Back api={api} />
+      <Card>
+        <h2 className="text-lg font-semibold">🗂 {t.name}</h2>
+        <p className="text-xs text-slate-400 mt-2">Проект: {project ? <button onClick={() => api.setRoute({ type: "project", id: project.id })} className="text-blue-400">{project.name}</button> : "—"}</p>
+        <div className="flex flex-wrap gap-2 mt-3">
+          <Btn kind="ghost" onClick={() => api.openEntityEditor("task", t.id)}>Редактировать</Btn>
+          <Btn kind="ghost" onClick={() => api.openCreateStep({ target: "t:" + t.id })}>＋ Шаг</Btn>
+          {t.status === "ACTIVE" && <Btn kind="green" onClick={() => api.completeTask(t.id)}>Завершить задачу</Btn>}
+        </div>
+      </Card>
+      <div className="space-y-2"><p className="text-sm font-semibold text-slate-300 px-1">Шаги</p>
+        <Card className="space-y-1">{steps.filter(isActive).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((s) => <StepRow key={s.id} step={s} onComplete={() => api.completeStep(s)} onReschedule={() => api.openReschedule(s)} onOpen={() => api.setRoute({ type: "step", id: s.id })} />)}
+          {steps.filter(isActive).length === 0 && <p className="text-xs text-amber-400">Нет активных шагов.</p>}</Card>
+      </div>
+    </div>
+  );
+}
+function StepDetail({ api, id }) {
+  const s = api.stepById(id); if (!s) return <div className="fadein"><Back api={api} /><Card>Шаг не найден.</Card></div>;
+  const sp = api.sphereById(s.sphereId); const project = api.projectById(s.projectId || api.taskById(s.taskId)?.projectId); const task = api.taskById(s.taskId);
+  return (
+    <div className="fadein space-y-3">
+      <Back api={api} />
+      <Card>
+        <h2 className="text-lg font-semibold">☐ {s.name}</h2>
+        {s.description && <p className="text-sm text-slate-400 mt-1">{s.description}</p>}
+        <div className="text-xs text-slate-400 mt-2 space-y-0.5">
+          {s.due && <p>Срок: <span className="text-amber-300">{s.due}</span></p>}
+          <p>Сфера: <span style={{ color: sp?.color }}>{sp ? sp.emoji + " " + sp.name : "—"}</span></p>
+          <p>Родитель: {task ? <button onClick={() => api.setRoute({ type: "task", id: task.id })} className="text-blue-400">задача «{task.name}»</button> : project ? <button onClick={() => api.setRoute({ type: "project", id: project.id })} className="text-blue-400">проект «{project.name}»</button> : s.isIndependent ? "самостоятельный" : <span className="text-amber-400">не привязан</span>}</p>
+          {!isActive(s) && <p>Состояние: <span className="text-slate-400">{s.status === "DONE" ? "выполнен" : s.status === "SKIPPED" ? "отменён" : s.status}</span></p>}
+        </div>
+        <div className="flex flex-wrap gap-2 mt-3">
+          {isActive(s) && <Btn kind="green" onClick={() => { api.completeStep(s); api.setRoute(null); }}>Выполнить</Btn>}
+          {isActive(s) && <Btn kind="ghost" onClick={() => api.openReschedule(s)}>Перенести</Btn>}
+          {!isActive(s) && <Btn kind="green" onClick={() => api.reopenStep(s.id)}>Вернуть в работу</Btn>}
+          <Btn kind="ghost" onClick={() => api.openEntityEditor("step", s.id)}>Редактировать</Btn>
+          {isActive(s) && <Btn kind="ghost" onClick={() => { api.skipStep(s.id); api.setRoute(null); }}>Отменить</Btn>}
+        </div>
+      </Card>
+    </div>
+  );
+}
+function GoalDetail({ api, id }) {
+  const { state } = api;
+  const g = api.goalById(id); if (!g) return <div className="fadein"><Back api={api} /><Card>Цель не найдена.</Card></div>;
+  const sp = api.sphereById(g.sphereId);
+  const projects = state.projects.filter((p) => p.globalGoalId === g.id);
+  const act = projects.filter((p) => p.status === "ACTIVE"); const comp = projects.filter((p) => p.status === "COMPLETED");
+  return (
+    <div className="fadein space-y-3">
+      <Back api={api} />
+      <Card>
+        <h2 className="text-lg font-semibold">🎯 {g.name}</h2>
+        <p className="text-xs text-slate-400 mt-1">Сфера: <span style={{ color: sp?.color }}>{sp?.emoji} {sp?.name}</span></p>
+        <div className="mt-3"><Btn kind="ghost" onClick={() => api.openEntityEditor("goal", g.id)}>Редактировать</Btn></div>
+      </Card>
+      <div className="space-y-2"><p className="text-sm font-semibold text-slate-300 px-1">Активные проекты ({act.length})</p>
+        {act.map((p) => <Card key={p.id} onClick={() => api.setRoute({ type: "project", id: p.id })} className="flex items-center justify-between"><span className="text-sm">📁 {p.name}</span><span className="text-[11px] text-slate-500">{api.activeStepsOfProject(p.id).length} шагов</span></Card>)}
+        {act.length === 0 && <p className="text-xs text-slate-500 px-1">Пока нет активных проектов.</p>}</div>
+      {comp.length > 0 && <details><summary className="text-sm text-slate-400 cursor-pointer px-1">Завершённые проекты ({comp.length})</summary>
+        <div className="mt-2 space-y-1">{comp.map((p) => <p key={p.id} className="text-sm text-slate-500 px-1">✔ {p.name}</p>)}</div></details>}
+    </div>
+  );
+}
+function SphereDetail({ api, id }) {
+  const { state } = api;
+  const sp = api.sphereById(id); if (!sp) return <div className="fadein"><Back api={api} /><Card>Сфера не найдена.</Card></div>;
+  const goals = state.globalGoals.filter((g) => g.sphereId === sp.id);
+  const act = state.projects.filter((p) => p.sphereId === sp.id && p.status === "ACTIVE");
+  const comp = state.projects.filter((p) => p.sphereId === sp.id && p.status === "COMPLETED");
+  return (
+    <div className="fadein space-y-3">
+      <Back api={api} />
+      <Card style={{ borderColor: sp.color + "44" }}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2"><span className="text-2xl">{sp.emoji}</span><h2 className="text-lg font-semibold" style={{ color: sp.color }}>{sp.name}</h2></div>
+          <Btn kind="ghost" onClick={() => api.openEntityEditor("sphere", sp.id)}>Изменить</Btn>
+        </div>
+      </Card>
+      <Card>
+        <p className="text-sm font-semibold text-slate-300 mb-1">Глобальная цель</p>
+        {goals.length > 0 ? goals.map((g) => <button key={g.id} onClick={() => api.setRoute({ type: "goal", id: g.id })} className="block text-sm text-blue-400 text-left">🎯 {g.name}</button>)
+          : <div className="flex items-center gap-2"><span className="text-sm text-slate-500">не задана</span><Btn kind="ghost" onClick={() => api.openCreateGoal(sp.id)}>Создать цель</Btn></div>}
+      </Card>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between px-1"><p className="text-sm font-semibold text-slate-300">Активные проекты ({act.length})</p><Btn kind="ghost" onClick={() => api.openCreateProject(sp.id)}>＋ Проект</Btn></div>
+        {act.map((p) => <Card key={p.id} onClick={() => api.setRoute({ type: "project", id: p.id })} className="flex items-center justify-between"><span className="text-sm">📁 {p.name}</span><span className="text-[11px] text-slate-500">{api.activeStepsOfProject(p.id).length} активных шагов</span></Card>)}
+        {act.length === 0 && <p className="text-xs text-slate-500 px-1">Пока нет активных проектов.</p>}
+      </div>
+      {comp.length > 0 && <details><summary className="text-sm text-slate-400 cursor-pointer px-1">Завершённые проекты ({comp.length})</summary>
+        <div className="mt-2 space-y-1">{comp.map((p) => <p key={p.id} className="text-sm text-slate-500 px-1">✔ {p.name}</p>)}</div></details>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
